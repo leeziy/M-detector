@@ -2,6 +2,8 @@
 #define VOXEL_CLUSTER_H
 
 #include <ros/ros.h>
+#include <algorithm>
+#include <cmath>
 #include <Eigen/Core>
 #include <unordered_map>
 #include <unordered_set>
@@ -20,6 +22,38 @@ public:
     }
 };
 typedef pcl::PointXYZINormal PointType;
+
+// All clustering grids are centered on the body. Check each axis before
+// flattening so an out-of-range Y or Z cannot wrap into another row.
+namespace cluster_grid {
+inline int index(int x, int y, int z, int xy_size, int z_size)
+{
+    if (x < 0 || x >= xy_size || y < 0 || y >= xy_size || z < 0 || z >= z_size)
+        return -1;
+    return (x * xy_size + y) * z_size + z;
+}
+
+template <typename Point>
+inline int position(const Point &p, const Eigen::Vector3f &origin, float resolution,
+                    int xy_size, int z_size)
+{
+    if (!(std::abs(p.x) <= -origin.x() && std::abs(p.y) <= -origin.y() &&
+          std::abs(p.z) <= -origin.z()))
+        return -1;
+    // Include the positive boundary in the last voxel.
+    return index(std::min(xy_size - 1, int((p.x - origin.x()) / resolution)),
+                 std::min(xy_size - 1, int((p.y - origin.y()) / resolution)),
+                 std::min(z_size - 1, int((p.z - origin.z()) / resolution)),
+                 xy_size, z_size);
+}
+
+inline int neighbor(int voxel, int dx, int dy, int dz, int xy_size, int z_size)
+{
+    const int row = voxel / z_size;
+    return index(row / xy_size + dx, row % xy_size + dy, voxel % z_size + dz,
+                 xy_size, z_size);
+}
+} // namespace cluster_grid
 
 struct Point_Cloud {
     typedef boost::shared_ptr<Point_Cloud> Ptr;
@@ -113,7 +147,7 @@ public:
         points_ = points_in;
     }
     
-    void setVoxelResolution(float voxel_length, float edge_size_xy, float edge_size_z, const Eigen::Vector3f &xyz_origin_in)
+    void setVoxelResolution(float voxel_length, int edge_size_xy, int edge_size_z, const Eigen::Vector3f &xyz_origin_in)
     {
         Voxel_revolusion = voxel_length;
         Grid_edge_size_xy = edge_size_xy;
@@ -141,8 +175,9 @@ public:
             tmp.z = points_.points[i].z;
             tmp.intensity = 0;
             // VOXEL voxel(floor(tmp.x/Voxel_revolusion), floor(tmp.y/Voxel_revolusion), floor(tmp.z/Voxel_revolusion));
-            int position = floor((tmp.x - xyz_origin(0))/Voxel_revolusion) * Grid_edge_size_xy * Grid_edge_size_z + floor((tmp.y - xyz_origin(1))/Voxel_revolusion) * Grid_edge_size_z + floor((tmp.z- xyz_origin(2))/Voxel_revolusion);
-            if(position < 0 || position > Grid_edge_size_xy* Grid_edge_size_xy* Grid_edge_size_z) continue;
+            const int position = cluster_grid::position(tmp, xyz_origin, Voxel_revolusion,
+                                                        Grid_edge_size_xy, Grid_edge_size_z);
+            if (position < 0) continue;
             if (umap_in[position].points_num > 0)
             {
                 // umap[voxel].cloud.push_back(tmp);
@@ -171,8 +206,9 @@ public:
             tmp.y = points_.points[i].y;
             tmp.z = points_.points[i].z;
             tmp.intensity = 0;
-            int position = floor((tmp.x - xyz_origin(0))/Voxel_revolusion) * Grid_edge_size_xy * Grid_edge_size_z + floor((tmp.y - xyz_origin(1))/Voxel_revolusion) * Grid_edge_size_z + floor((tmp.z - xyz_origin(2))/Voxel_revolusion);
-            if(position < 0 || position > Grid_edge_size_xy* Grid_edge_size_xy* Grid_edge_size_z) continue;
+            const int position = cluster_grid::position(tmp, xyz_origin, Voxel_revolusion,
+                                                        Grid_edge_size_xy, Grid_edge_size_z);
+            if (position < 0) continue;
             if (umap_in[position].points_num > 0)
             {   
                 umap_in[position].cloud->push_back(tmp);
@@ -206,8 +242,9 @@ public:
             tmp.x = points_.points[i].x;
             tmp.y = points_.points[i].y;
             tmp.z = points_.points[i].z;
-            int position = floor((tmp.x - xyz_origin(0))/Voxel_revolusion) * Grid_edge_size_xy * Grid_edge_size_z + floor((tmp.y - xyz_origin(1))/Voxel_revolusion) * Grid_edge_size_z + floor((tmp.z - xyz_origin(2))/Voxel_revolusion);
-            if(position < 0 || position > Grid_edge_size_xy* Grid_edge_size_xy* Grid_edge_size_z) continue;
+            const int position = cluster_grid::position(tmp, xyz_origin, Voxel_revolusion,
+                                                        Grid_edge_size_xy, Grid_edge_size_z);
+            if (position < 0) continue;
             if (umap.count(position))
             {   
                 umap[position]->cloud->push_back(tmp);
@@ -240,8 +277,9 @@ public:
                     float neighbor_dis = sqrt(x_neighbor * x_neighbor + y_neighbor * y_neighbor + z_neighbor * z_neighbor);
                     if (neighbor_dis - (float) max_range < 0.001f)
                     {
-                        int voxel_neighbor = voxel + x_neighbor * Grid_edge_size_xy*Grid_edge_size_z + y_neighbor * Grid_edge_size_z + z_neighbor;
-                        if(voxel_neighbor < 0 || voxel_neighbor > Grid_edge_size_xy* Grid_edge_size_xy* Grid_edge_size_z) continue;
+                        const int voxel_neighbor = cluster_grid::neighbor(
+                            voxel, x_neighbor, y_neighbor, z_neighbor, Grid_edge_size_xy, Grid_edge_size_z);
+                        if (voxel_neighbor < 0) continue;
                         if (voxel_set.count(voxel_neighbor) && !voxel_added.count(voxel_neighbor))
                         {   
                             // std::cout << "voxel neightbor: " << voxel_neighbor << std::endl;
@@ -312,8 +350,8 @@ public:
 protected:
     pcl::PointCloud<PointType> points_;
     float Voxel_revolusion;
-    float Grid_edge_size_xy;
-    float Grid_edge_size_z;
+    int Grid_edge_size_xy;
+    int Grid_edge_size_z;
     Eigen::Vector3f xyz_origin;
     std::vector<Point_Cloud> umap;
     int max_range;

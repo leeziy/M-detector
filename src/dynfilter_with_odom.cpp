@@ -11,6 +11,7 @@
 #include <ros/ros.h>
 #include <Eigen/Core>
 #include <types.h>
+#include <m-detector/IncomingTracker.h>
 #include <m-detector/DynObjFilter.h>
 #include <nav_msgs/Odometry.h>
 #include <nav_msgs/Path.h>
@@ -58,8 +59,7 @@ deque<V3D> buffer_poss;
 deque<double> buffer_times;
 deque<boost::shared_ptr<PointCloudXYZI>> buffer_pcs;
 
-
-ros::Publisher pub_pcl_dyn, pub_pcl_dyn_extend, pub_pcl_std; 
+ros::Publisher pub_pcl_dyn, pub_pcl_std;
 
 void OdomCallback(const nav_msgs::Odometry &cur_odom)
 {
@@ -110,7 +110,7 @@ void TimerCallback(const ros::TimerEvent& e)
             DynObjFilt->set_path(file_name, file_name_origin);
 
         DynObjFilt->filter(cur_pc, cur_rot, cur_pos, cur_time);
-        DynObjFilt->publish_dyn(pub_pcl_dyn, pub_pcl_dyn_extend, pub_pcl_std, cur_time);
+        DynObjFilt->publish_dyn(pub_pcl_dyn, pub_pcl_std, cur_time);
         cur_frame ++;
     }
 }
@@ -124,11 +124,20 @@ int main(int argc, char** argv)
     nh.param<string>("dyn_obj/out_file", out_folder,"");
     nh.param<string>("dyn_obj/out_file_origin", out_folder_origin, "");
 
-    DynObjFilt->init(nh);    
-    /*** ROS subscribe and publisher initialization ***/
-    pub_pcl_dyn_extend = nh.advertise<sensor_msgs::PointCloud2>("/m_detector/frame_out", 10000);  
-    pub_pcl_dyn = nh.advertise<sensor_msgs::PointCloud2> ("/m_detector/point_out", 100000);
-    pub_pcl_std  = nh.advertise<sensor_msgs::PointCloud2> ("/m_detector/std_points", 100000);   
+    DynObjFilt->init(nh);
+    ros::NodeHandle incoming_nh("incoming_detector");
+    if (incoming_nh.param("enabled", true))
+    {
+        auto tracker = std::make_shared<m_detector::IncomingTracker>(incoming_nh);
+        auto track = nh.advertise<m_detector::Track>("/m_detector/track", 30);
+        DynObjFilt->on_dynamic_points = [tracker, track](const PointCloudXYZI& points,
+                                                         const std_msgs::Header& header) {
+            track.publish(tracker->update(points, header));
+        };
+    }
+    pub_pcl_dyn = nh.advertise<sensor_msgs::PointCloud2>("/m_detector/point_out", 100000);
+    // pub_pcl_dyn_extend = nh.advertise<sensor_msgs::PointCloud2>("/m_detector/frame_out", 10000);
+    pub_pcl_std = nh.advertise<sensor_msgs::PointCloud2>("/m_detector/std_points", 100000);
     ros::Subscriber sub_pcl = nh.subscribe(points_topic, 200000, PointsCallback);
     ros::Subscriber sub_odom = nh.subscribe(odom_topic, 200000, OdomCallback);
     ros::Timer timer = nh.createTimer(ros::Duration(0.01), TimerCallback);

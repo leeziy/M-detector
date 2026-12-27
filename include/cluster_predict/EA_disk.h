@@ -46,6 +46,7 @@ public:
                 }
             }
         }
+        return -1;
     }
 
     void CatesianToSphere(const Eigen::Vector3f xyz, Eigen::Vector2f &phitheta)

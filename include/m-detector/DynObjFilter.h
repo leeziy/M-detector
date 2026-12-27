@@ -2,6 +2,7 @@
 #define DYN_OBJ_FLT_H
 
 #include <omp.h>
+#include <functional>
 #include <mutex>
 #include <math.h>
 #include <ros/ros.h>
@@ -19,7 +20,8 @@
 #include <sensor_msgs/PointCloud2.h>
 #include <pcl_conversions/pcl_conversions.h>
 #include <Eigen/LU>
-#include <m-detector/DynObjCluster.h>
+#include <deque>
+// #include <m-detector/DynObjCluster.h>
 #include <parallel_q.h>
 #include <algorithm>
 #include <chrono>
@@ -349,18 +351,19 @@ public:
     std::deque<PointCloudXYZI::Ptr> pcl_his_list;;
     PointCloudXYZI::Ptr laserCloudSteadObj;
     PointCloudXYZI::Ptr laserCloudSteadObj_hist;
-    PointCloudXYZI::Ptr laserCloudDynObj;
+    // PointCloudXYZI::Ptr laserCloudDynObj;
     PointCloudXYZI::Ptr laserCloudDynObj_world;
-    PointCloudXYZI::Ptr laserCloudDynObj_clus;
-    PointCloudXYZI::Ptr laserCloudSteadObj_clus;
-    std::deque<PointCloudXYZI::Ptr> laserCloudSteadObj_accu;
-    int laserCloudSteadObj_accu_times = 0;
-    int laserCloudSteadObj_accu_limit = 5;
-    float voxel_filter_size = 0.1;
+    std::function<void(const PointCloudXYZI&, const std_msgs::Header&)> on_dynamic_points;
+    // PointCloudXYZI::Ptr laserCloudDynObj_clus;
+    // PointCloudXYZI::Ptr laserCloudSteadObj_clus;
     
-    DynObjCluster Cluster;
-    bool cluster_coupled = false, cluster_future = false;
-    std::vector<int> dyn_tag_cluster;
+    std::deque<PointCloudXYZI::Ptr> laserCloudSteadObj_accu;
+    int laserCloudSteadObj_accu_limit = 5;
+    float voxel_filter_size = 0.1f;
+
+    // DynObjCluster Cluster;
+    // bool cluster_coupled = false, cluster_future = false;
+    // std::vector<int> dyn_tag_cluster;
     std::vector<int> dyn_tag_origin;
     bool draw_depth = false;
 
@@ -399,7 +402,6 @@ public:
 
 
     int    occu_time_th = 3, is_occu_time_th = 3, map_index = 0;
-    int    case1_num = 0, case2_num = 0, case3_num = 0;
     
     double time_interp1 = 0.0, time_interp2 = 0.0;
     double time_search = 0.0, time_search_0 = 0.0, time_research = 0.0, time_build = 0.0, time_other0 = 0.0, time_total = 0.0, time_total_avr = 0.0;
@@ -420,10 +422,9 @@ public:
     double case1_total = 0.0;
     double case2_total = 0.0;
     double case3_total = 0.0;
-    bool dyn_filter_en = true;
+    // bool dyn_filter_en = true;
     mutex mtx_case2, mtx_case3; 
     std::vector<int> pos_offset;
-    ros::Publisher demo_pcl_display;
     string time_file;
     ofstream time_out;
 
@@ -439,7 +440,7 @@ public:
 
     void init(ros::NodeHandle& nh);
     void filter(PointCloudXYZI::Ptr feats_undistort, const M3D & rot_end, const V3D & pos_end, const double & scan_end_time);
-    void publish_dyn(const ros::Publisher & pub_point_out, const ros::Publisher & pub_frame_out, const ros::Publisher & pub_steady_points, const double & scan_end_time);
+    void publish_dyn(const ros::Publisher & pub_point_out, const ros::Publisher & pub_steady_points, const double & scan_end_time);
     void set_path(string file_path, string file_path_origin);
 
     void  Points2Buffer(vector<point_soph*> &points, std::vector<int> &index_vector);

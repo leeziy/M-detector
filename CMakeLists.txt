@@ -3,16 +3,13 @@ project(m_detector)
 
 SET(CMAKE_BUILD_TYPE "Release")
 
-ADD_COMPILE_OPTIONS(-std=c++17 )
-set( CMAKE_CXX_FLAGS "-std=c++17 -O3 -ltbb" ) 
-
 add_definitions(-DROOT_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/\")
 
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fexceptions" )
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17 -ltbb -pthread -std=c++1z -std=c++17 -fexceptions")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3 -pthread -fexceptions")
 
 message("Current CPU archtecture: ${CMAKE_SYSTEM_PROCESSOR}")
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "(x86)|(X86)|(amd64)|(AMD64)" )
@@ -47,9 +44,6 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS}   ${OpenMP_C_FLAGS}")
 find_package(PythonLibs REQUIRED)
 # find_path(MATPLOTLIB_CPP_INCLUDE_DIRS "matplotlibcpp.h")
 
-set(TBB_DIR "/usr/local/tbb-2019_U8")
-include("/home/huajie/package/oneTBB-2019_U8/cmake/TBBBuild.cmake")
-tbb_build(TBB_ROOT "/home/huajie/package/oneTBB-2019_U8" CONFIG_DIR TBB_DIR)
 find_package(catkin REQUIRED COMPONENTS
   geometry_msgs
   nav_msgs
@@ -59,14 +53,13 @@ find_package(catkin REQUIRED COMPONENTS
   std_msgs
   pcl_ros
   tf
-  livox_ros_driver
   message_generation
   eigen_conversions
 )
 
 find_package(Eigen3 REQUIRED)
 find_package(PCL 1.8 REQUIRED)
-find_package(TBB REQUIRED)
+find_package(TBB CONFIG REQUIRED COMPONENTS tbb)
 find_package(OpenCV REQUIRED)
 
 message(Eigen: ${EIGEN3_INCLUDE_DIR})
@@ -78,9 +71,10 @@ include_directories(
   ${PYTHON_INCLUDE_DIRS}
   include)
 
+add_message_files(FILES Track.msg)
 generate_messages(
  DEPENDENCIES
- geometry_msgs
+ geometry_msgs std_msgs
 )
 
 catkin_package(
@@ -90,17 +84,16 @@ catkin_package(
 )
 
 
-add_executable(dynfilter src/dynfilter_with_odom.cpp src/DynObjFilter.cpp src/DynObjCluster.cpp)
+add_executable(dynfilter src/dynfilter_with_odom.cpp src/DynObjFilter.cpp)  # Frame refinement (src/DynObjCluster.cpp) disabled.
+add_dependencies(dynfilter ${${PROJECT_NAME}_EXPORTED_TARGETS})
 target_link_libraries(dynfilter ${catkin_LIBRARIES} ${PCL_LIBRARIES} ${PYTHON_LIBRARIES} ${OpenCV_LIBS} TBB::tbb)
 target_include_directories(dynfilter PRIVATE ${PYTHON_INCLUDE_DIRS})
 
-add_executable(display_prediction src/display_prediction.cpp )
-target_link_libraries(display_prediction ${catkin_LIBRARIES} ${PCL_LIBRARIES} ${PYTHON_LIBRARIES} ${OpenCV_LIBS} TBB::tbb)
-target_include_directories(display_prediction PRIVATE ${PYTHON_INCLUDE_DIRS})
-
-
-add_executable(cal_recall src/cal_recall_multi.cpp)
-target_link_libraries(cal_recall ${catkin_LIBRARIES} ${PCL_LIBRARIES} ${PYTHON_LIBRARIES} ${OpenCV_LIBS} TBB::tbb)
-target_include_directories(cal_recall PRIVATE ${PYTHON_INCLUDE_DIRS})
-
-
+if(CATKIN_ENABLE_TESTING)
+  find_package(rostest REQUIRED)
+  add_rostest_gtest(test_incoming test/incoming.test test/incoming.cpp)
+  if(TARGET test_incoming)
+    add_dependencies(test_incoming ${${PROJECT_NAME}_EXPORTED_TARGETS})
+    target_link_libraries(test_incoming ${catkin_LIBRARIES})
+  endif()
+endif()

@@ -94,10 +94,11 @@ public:
     ~DynObjCluster(){};
 
     // void Init(ros::Publisher &pub_pcl_dyn_extend_in, ros::Publisher &cluster_vis_high_in, ros::Publisher &pub_ground_points_in);
-    void Init();
+    void Init(float horizontal_radius, float vertical_limit);
     void Clusterprocess(std::vector<int> &dyn_tag, pcl::PointCloud<PointType> event_point, const pcl::PointCloud<PointType> &raw_point, const std_msgs::Header &header_in, const Eigen::Matrix3d odom_rot_in, const Eigen::Vector3d odom_pos_in);
-    void ClusterAndTrack(std::vector<int> &dyn_tag, pcl::PointCloud<PointType>::Ptr &points_in, ros::Publisher points_in_msg, std_msgs::Header header_in,\ 
-                    ros::Publisher points_out_msg, ros::Publisher cluster_vis, ros::Publisher predict_path, bbox_t &bbox, double delta,\
+    void ClusterAndTrack(std::vector<int> &dyn_tag, pcl::PointCloud<PointType>::Ptr &points_in,
+                    ros::Publisher points_in_msg, std_msgs::Header header_in,
+                    ros::Publisher points_out_msg, ros::Publisher cluster_vis, ros::Publisher predict_path, bbox_t &bbox, double delta,
                     const pcl::PointCloud<PointType> &raw_point);
     void GetClusterResult(pcl::PointCloud<PointType>::Ptr points_in, std::vector<pcl::PointIndices> &cluster_indices);
     void GetClusterResult_voxel(pcl::PointCloud<PointType>::Ptr points_in, std::vector<Point_Cloud> &umap_in, std::vector<std::vector<int>> &voxel_clusters, std::unordered_set<int> &used_map_set);

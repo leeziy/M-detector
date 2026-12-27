@@ -5,15 +5,13 @@
 #include <execution>
 
 // void DynObjCluster::Init(ros::Publisher &pub_pcl_dyn_extend_in, ros::Publisher &cluster_vis_high_in, ros::Publisher &pub_ground_points_in)
-void DynObjCluster::Init()
+void DynObjCluster::Init(float horizontal_radius, float vertical_limit)
 {
     // pub_pcl_dyn_extend = pub_pcl_dyn_extend_in;
     // cluster_vis_high = cluster_vis_high_in;
     // pub_ground_points = pub_ground_points_in;
-    // xyz_origin << -20., -20., -20.;
-    // maprange << 40., 40., 40.;
-    xyz_origin << -100., -100., -20.;
-    maprange << 200., 200., 40.;
+    xyz_origin << -horizontal_radius, -horizontal_radius, -vertical_limit;
+    maprange = -2.0f * xyz_origin;
     GridMapedgesize_xy = ceil(maprange(0) / Voxel_revolusion);
     GridMapedgesize_z = ceil(maprange(2) / Voxel_revolusion);
     GridMapsize = GridMapedgesize_xy * GridMapedgesize_xy * GridMapedgesize_z;
@@ -48,8 +46,9 @@ void DynObjCluster::Clusterprocess(std::vector<int> &dyn_tag, pcl::PointCloud<Po
     cur_frame += 1;
 }
 
-void DynObjCluster::ClusterAndTrack(std::vector<int> &dyn_tag, pcl::PointCloud<PointType>::Ptr &points_in, ros::Publisher points_in_msg, std_msgs::Header header_in,\ 
-                    ros::Publisher points_out_msg,
+void DynObjCluster::ClusterAndTrack(std::vector<int> &dyn_tag, pcl::PointCloud<PointType>::Ptr &points_in,
+                                    ros::Publisher points_in_msg, std_msgs::Header header_in,
+                                    ros::Publisher points_out_msg,
                                     ros::Publisher cluster_vis, ros::Publisher predict_path, bbox_t &bbox, double delta,
                                     const pcl::PointCloud<PointType> &raw_point)
 {
@@ -223,7 +222,9 @@ void DynObjCluster::PubClusterResult_voxel(std::vector<int> &dyn_tag, std_msgs::
         int n_x = std::max(1.0f, 1.0f * x_size) / Voxel_revolusion;
         int n_y = std::max(1.0f, 1.0f * y_size) / Voxel_revolusion;
         int n_z = std::max(1.0f, 1.0f * z_size) / Voxel_revolusion;
-        int voxel_center = floor((center.x - xyz_origin(0))/Voxel_revolusion) * GridMapedgesize_xy * GridMapedgesize_z + floor((center.y - xyz_origin(1))/Voxel_revolusion) * GridMapedgesize_z + floor((center.z - xyz_origin(2))/Voxel_revolusion);
+        const int voxel_center = cluster_grid::position(center, xyz_origin, Voxel_revolusion,
+                                                       GridMapedgesize_xy, GridMapedgesize_z);
+        if (voxel_center < 0) return;
         int ii = 0;
         Eigen::Vector3f xyz;
         for (int i = 0; i <= 2 * n_x +1; i++)
@@ -237,8 +238,9 @@ void DynObjCluster::PubClusterResult_voxel(std::vector<int> &dyn_tag, std_msgs::
                 for (int k = 0; k <= 2 * n_z +1; k++)
                 {    
                     kk += (k%2 ? 1:-1) * k;
-                    int voxel = voxel_center + ii * GridMapedgesize_xy * GridMapedgesize_z + jj * GridMapedgesize_z + kk;
-                    if(voxel < 0 || voxel > GridMapsize) continue;
+                    const int voxel = cluster_grid::neighbor(voxel_center, ii, jj, kk,
+                                                             GridMapedgesize_xy, GridMapedgesize_z);
+                    if (voxel < 0) continue;
                     XYZExtract(voxel, xyz);
                     Eigen::Vector3f voxel_loc(xyz(0) + 0.5f * Voxel_revolusion, xyz(1) + 0.5f * Voxel_revolusion, xyz(2) + 0.5f * Voxel_revolusion);
                     if (umap[voxel].points_num == 0 && !((voxel_loc(0) > min.x && voxel_loc(0) < max.x) && (voxel_loc(1) > min.y && voxel_loc(1) < max.y) && (voxel_loc(2) > min.z && voxel_loc(2) < max.z)))
@@ -268,8 +270,9 @@ void DynObjCluster::PubClusterResult_voxel(std::vector<int> &dyn_tag, std_msgs::
     {
         if (dyn_tag[ite] == -1)
             continue;
-        int voxel = floor((raw_point[ite].x - xyz_origin(0)) / Voxel_revolusion) * GridMapedgesize_xy * GridMapedgesize_z + floor((raw_point[ite].y - xyz_origin(1)) / Voxel_revolusion) * GridMapedgesize_z + floor((raw_point[ite].z - xyz_origin(2)) / Voxel_revolusion);
-        if (voxel < 0 || voxel > GridMapsize)
+        const int voxel = cluster_grid::position(raw_point[ite], xyz_origin, Voxel_revolusion,
+                                                 GridMapedgesize_xy, GridMapedgesize_z);
+        if (voxel < 0)
         {
             continue;
         }
@@ -467,7 +470,8 @@ bool DynObjCluster::ground_estimate(const pcl::PointCloud<PointType> &ground_pcl
             if (dis < thershold)
             {
                 true_ground.push_back(ground_pcl[j]);
-                int voxel = floor((ground_pcl[j].x - xyz_origin(0)) / Voxel_revolusion) * GridMapedgesize_xy * GridMapedgesize_z + floor((ground_pcl[j].y - xyz_origin(1)) / Voxel_revolusion) * GridMapedgesize_z + floor((ground_pcl[j].z - xyz_origin(2)) / Voxel_revolusion);
+                const int voxel = cluster_grid::position(ground_pcl[j], xyz_origin, Voxel_revolusion,
+                                                         GridMapedgesize_xy, GridMapedgesize_z);
                 extend_pixels.erase(voxel);
             }
         }
@@ -584,6 +588,8 @@ void DynObjCluster::oobb_estimate(const VoxelMap &vmap, const pcl::PointCloud<Po
                 Eigen::Vector2f disk_coor;
                 disk.SphereToDisk(sphere_coor, disk_coor);
                 int index = disk.index_find(disk_coor);
+                if (index < 0 || index >= disk.size)
+                    continue;
                 if (index > pow(2 * (n - 1) + 1, 2) + 4 * n)
                 {
                     index = index - 4 * n;
@@ -713,8 +719,9 @@ void DynObjCluster::event_extend(const Eigen::Matrix3f &R, bool ground_detect,
             int z_ind[6] = {0, 0, 0, 0, 1, -1};
             for (int ind = 0; ind < 6; ind++)
             {
-                int voxel_neighbor = voxel_cur + x_ind[ind] * GridMapedgesize_xy * GridMapedgesize_z + y_ind[ind] * GridMapedgesize_z + z_ind[ind];
-                if (voxel_neighbor < 0 || voxel_neighbor > GridMapsize)
+                const int voxel_neighbor = cluster_grid::neighbor(
+                    voxel_cur, x_ind[ind], y_ind[ind], z_ind[ind], GridMapedgesize_xy, GridMapedgesize_z);
+                if (voxel_neighbor < 0)
                     continue;
                 if ((umap_insidebox[voxel_neighbor].bbox_index > -1 && umap_insidebox[voxel_neighbor].points_num > 0 && umap_insidebox[voxel_neighbor].bbox_index == bbox_index) || (umap[voxel_neighbor].points_num > 0 && umap[voxel_neighbor].cloud->size() > 0 && umap[voxel_neighbor].bbox_index == bbox_index))
                 {
