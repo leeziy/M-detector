@@ -23,14 +23,14 @@ TEST(IncomingTracker, MotionAndExpiry) {
       PointCloudXYZI cloud;
       cloud.push_back(point(2 + speed * i * 0.1, offset));
       header.stamp.fromSec(1 + i * 0.1);
-      auto output = tracker.update(cloud, header);
+      auto output = tracker.update(cloud, header, V3D::Zero(), V3D::Zero());
       EXPECT_EQ(bool(output.alert), incoming && i >= 2);
       EXPECT_EQ(bool(output.valid), i >= 2);
       EXPECT_EQ(output.header.stamp, header.stamp);
       EXPECT_EQ(output.header.frame_id, header.frame_id);
     }
     header.stamp.fromSec(3);
-    auto lost = tracker.update(PointCloudXYZI(), header);
+    auto lost = tracker.update(PointCloudXYZI(), header, V3D::Zero(), V3D::Zero());
     EXPECT_FALSE(lost.valid);
     EXPECT_FALSE(lost.alert);
     EXPECT_EQ(lost.id, 0u);
@@ -50,13 +50,13 @@ TEST(IncomingTracker, OneCentroidAndRewind) {
       for (float y : {0.f, 0.01f})
         cloud.push_back(point(x - i * 0.1f, y));
     header.stamp.fromSec(4 + i * 0.1);
-    output = tracker.update(cloud, header);
+    output = tracker.update(cloud, header, V3D::Zero(), V3D::Zero());
   }
   ASSERT_TRUE(output.valid);
   EXPECT_TRUE(output.alert);
   EXPECT_NEAR(output.position.y, 0.005, 1e-5);
   header.stamp.fromSec(1);
-  EXPECT_FALSE(tracker.update(cloud, header).valid);
+  EXPECT_FALSE(tracker.update(cloud, header, V3D::Zero(), V3D::Zero()).valid);
 }
 
 TEST(IncomingTracker, RankThenLockAndReacquire) {
@@ -75,7 +75,7 @@ TEST(IncomingTracker, RankThenLockAndReacquire) {
       if (i >= 3)
         for (int j = 0; j < 10; ++j) cloud.push_back(point(-1, j * .01f));
       header.stamp.fromSec(1 + i * .1);
-      auto result = tracker.update(cloud, header);
+      auto result = tracker.update(cloud, header, V3D::Zero(), V3D::Zero());
       if (i < 2) continue;
       ASSERT_TRUE(result.valid);
       EXPECT_GT(result.position.x, 0);
@@ -86,7 +86,7 @@ TEST(IncomingTracker, RankThenLockAndReacquire) {
       PointCloudXYZI cloud;
       cloud.push_back(point(-2 + .1f * i, 0));
       header.stamp.fromSec(2.2 + i * .1);
-      auto result = tracker.update(cloud, header);
+      auto result = tracker.update(cloud, header, V3D::Zero(), V3D::Zero());
       if (i == 2) {
         ASSERT_TRUE(result.valid);
         EXPECT_NE(id, result.id);
@@ -104,7 +104,7 @@ TEST(IncomingTracker, FiveMeterAlertAndTransitiveClustering) {
     PointCloudXYZI cloud;
     for (float y : {-.2f, .2f, 0.f}) cloud.push_back(point(6.1f - .2f * i, y));
     header.stamp.fromSec(1 + i * .1);
-    auto result = tracker.update(cloud, header);
+    auto result = tracker.update(cloud, header, V3D::Zero(), V3D::Zero());
     if (i < 2) continue;
     ASSERT_TRUE(result.valid);
     EXPECT_NEAR(result.position.y, 0, 1e-6);

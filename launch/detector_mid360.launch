@@ -3,12 +3,10 @@
 
 	<arg name="rviz" default="true" />
 	<arg name="incoming" default="true" />
-	<arg name="center_z" default="2.0" />
 	<arg name="alert_distance" default="5.0" />
 	<param name="incoming_detector/alert_distance" type="double" value="$(arg alert_distance)" />
 	<param name="incoming_detector/cluster_radius" type="double" value="0.25" />
 	<param name="incoming_detector/enabled" type="bool" value="$(arg incoming)" />
-	<param name="incoming_detector/center_z" type="double" value="$(arg center_z)" />
 	<arg name="time_file" default=""/>
 	<arg name="out_path" default=""/>
 	<arg name="out_origin_path" default=""/>

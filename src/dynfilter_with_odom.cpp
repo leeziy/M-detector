@@ -12,6 +12,8 @@
 #include <Eigen/Core>
 #include <types.h>
 #include <m-detector/IncomingTracker.h>
+#include <m-detector/EvasionPlanner.h>
+#include <memory>
 #include <m-detector/DynObjFilter.h>
 #include <nav_msgs/Odometry.h>
 #include <nav_msgs/Path.h>
@@ -36,8 +38,7 @@
 using namespace std;
 
 shared_ptr<DynObjFilter> DynObjFilt(new DynObjFilter());
-M3D cur_rot = Eigen::Matrix3d::Identity();
-V3D cur_pos = Eigen::Vector3d::Zero();
+
 
 int     QUAD_LAYER_MAX  = 1;
 int     occlude_windows = 3;
@@ -50,51 +51,61 @@ float   dyn_windows_dur = 0.5;
 bool    dyn_filter_en = true, dyn_filter_dbg_en = true;
 string  points_topic, odom_topic;
 string  out_folder, out_folder_origin;
-double  lidar_end_time = 0;
+
 int     dataset = 0;
 int     cur_frame = 0;
 
-deque<M3D> buffer_rots;
-deque<V3D> buffer_poss;
-deque<double> buffer_times;
-deque<boost::shared_ptr<PointCloudXYZI>> buffer_pcs;
+deque<nav_msgs::OdometryConstPtr> poses;
+deque<sensor_msgs::PointCloud2ConstPtr> scans;
+constexpr size_t queue_limit = 30;
 
-ros::Publisher pub_pcl_dyn, pub_pcl_std;
+ros::Publisher pub_pcl_dyn, pub_pcl_std, pub_track, pub_evade;
+std::unique_ptr<m_detector::IncomingTracker> tracker;
+std::unique_ptr<m_detector::EvasionPlanner> planner;
 
-void OdomCallback(const nav_msgs::Odometry &cur_odom)
+void OdomCallback(const nav_msgs::OdometryConstPtr& msg)
 {
-    Eigen::Quaterniond cur_q;
-    geometry_msgs::Quaternion tmp_q;
-    tmp_q = cur_odom.pose.pose.orientation;
-    tf::quaternionMsgToEigen(tmp_q, cur_q);
-    cur_rot = cur_q.matrix();
-    cur_pos << cur_odom.pose.pose.position.x, cur_odom.pose.pose.position.y, cur_odom.pose.pose.position.z;
-    buffer_rots.push_back(cur_rot);
-    buffer_poss.push_back(cur_pos);
-    lidar_end_time = cur_odom.header.stamp.toSec();
-    buffer_times.push_back(lidar_end_time);
+    poses.push_back(msg);
+    if (poses.size() > queue_limit) poses.pop_front();
 }
 
-void PointsCallback(const sensor_msgs::PointCloud2ConstPtr& msg_in)
+void PointsCallback(const sensor_msgs::PointCloud2ConstPtr& msg)
 {
-    boost::shared_ptr<PointCloudXYZI> feats_undistort(new PointCloudXYZI());
-    pcl::fromROSMsg(*msg_in, *feats_undistort);
-    buffer_pcs.push_back(feats_undistort); 
+    scans.push_back(msg);
+    if (scans.size() > queue_limit) scans.pop_front();
 }
 
-
-void TimerCallback(const ros::TimerEvent& e)
+void TimerCallback(const ros::TimerEvent&)
 {
-    if(buffer_pcs.size() > 0 && buffer_poss.size() > 0 && buffer_rots.size() > 0 && buffer_times.size() > 0)
+    // FAST-LIO stamps both streams with the scan end time. Discard unmatched
+    // samples instead of applying a later pose to an earlier cloud.
+    while (!scans.empty() && !poses.empty())
     {
-        boost::shared_ptr<PointCloudXYZI> cur_pc = buffer_pcs.at(0);
-        buffer_pcs.pop_front();
-        auto cur_rot = buffer_rots.at(0);
-        buffer_rots.pop_front();
-        auto cur_pos = buffer_poss.at(0);
-        buffer_poss.pop_front();
-        auto cur_time = buffer_times.at(0);
-        buffer_times.pop_front();
+        const auto scan = scans.front();
+        const auto odom = poses.front();
+        if (scan->header.stamp < odom->header.stamp) { scans.pop_front(); continue; }
+        if (odom->header.stamp < scan->header.stamp) { poses.pop_front(); continue; }
+        poses.pop_front();
+        scans.pop_front();
+
+        const auto& pose = odom->pose.pose;
+        const auto& q = pose.orientation;
+        const auto& v = odom->twist.twist.linear;
+        const V3D cur_pos(pose.position.x, pose.position.y, pose.position.z);
+        const V3D body_velocity(v.x, v.y, v.z);
+        const Eigen::Quaterniond rotation(q.w, q.x, q.y, q.z);
+        if (!rotation.coeffs().allFinite() || rotation.squaredNorm() < 1e-12 ||
+            !cur_pos.allFinite() || !body_velocity.allFinite()) continue;
+        const M3D cur_rot = rotation.normalized().toRotationMatrix();
+        const V3D velocity = cur_rot * body_velocity;
+        auto header = odom->header;
+        if (planner && (header.frame_id != "odom" || scan->header.frame_id != "base_link")) {
+            ROS_WARN_THROTTLE(1., "Expected odom pose and base_link point cloud");
+            continue;
+        }
+        header.frame_id = DynObjFilt->frame_id;
+        PointCloudXYZI::Ptr cur_pc(new PointCloudXYZI);
+        pcl::fromROSMsg(*scan, *cur_pc);
         string file_name = out_folder;
         stringstream ss;
         ss << setw(6) << setfill('0') << cur_frame ;
@@ -109,9 +120,35 @@ void TimerCallback(const ros::TimerEvent& e)
         if(file_name.length() > 15 || file_name_origin.length() > 15)
             DynObjFilt->set_path(file_name, file_name_origin);
 
-        DynObjFilt->filter(cur_pc, cur_rot, cur_pos, cur_time);
-        DynObjFilt->publish_dyn(pub_pcl_dyn, pub_pcl_std, cur_time);
-        cur_frame ++;
+        const double start = omp_get_wtime();
+        DynObjFilt->filter(cur_pc, cur_rot, cur_pos, header.stamp.toSec());
+        if (planner) planner->cacheStatic(DynObjFilt->laserCloudSteadObj, header.stamp);
+        const double detected = omp_get_wtime();
+        double tracked = detected, decided = detected;
+        bool sent = false;
+        if (tracker) {
+            const auto track = tracker->update(*DynObjFilt->laserCloudDynObj_world, header,
+                                               cur_pos, velocity);
+            tracked = omp_get_wtime();
+            if (planner) {
+                const auto direction = planner->update(track, cur_pos, velocity);
+                if (direction) {
+                    pub_evade.publish(*direction);
+                    sent = true;
+                }
+            }
+            decided = omp_get_wtime();
+            pub_track.publish(track);
+        }
+        // Keep point cloud conversion and navigation downsampling off the
+        // current scan's evasion path. All work stays in this ROS callback.
+        DynObjFilt->publish_dyn(pub_pcl_dyn, pub_pcl_std, header.stamp);
+        ROS_DEBUG("scan=%.9f detect_ms=%.3f track_ms=%.3f decision_ms=%.3f "
+                  "evade_sent=%d detect_to_evade_ms=%.3f",
+                  header.stamp.toSec(), 1000 * (detected - start), 1000 * (tracked - detected),
+                  1000 * (decided - tracked), int(sent), sent ? 1000 * (decided - start) : -1.);
+        ++cur_frame;
+        break;
     }
 }
 
@@ -128,18 +165,19 @@ int main(int argc, char** argv)
     ros::NodeHandle incoming_nh("incoming_detector");
     if (incoming_nh.param("enabled", true))
     {
-        auto tracker = std::make_shared<m_detector::IncomingTracker>(incoming_nh);
-        auto track = nh.advertise<m_detector::Track>("/m_detector/track", 30);
-        DynObjFilt->on_dynamic_points = [tracker, track](const PointCloudXYZI& points,
-                                                         const std_msgs::Header& header) {
-            track.publish(tracker->update(points, header));
-        };
+        tracker = std::make_unique<m_detector::IncomingTracker>(incoming_nh);
+        pub_track = nh.advertise<m_detector::Track>("/m_detector/track", 30);
+        ros::NodeHandle evasion_nh("evasion");
+        if (evasion_nh.param("enabled", false) && DynObjFilt->frame_id == "odom") {
+            planner = std::make_unique<m_detector::EvasionPlanner>(evasion_nh);
+            pub_evade = nh.advertise<geometry_msgs::Vector3Stamped>("/m_detector/evade_direction", 1);
+        }
     }
     pub_pcl_dyn = nh.advertise<sensor_msgs::PointCloud2>("/m_detector/point_out", 100000);
     // pub_pcl_dyn_extend = nh.advertise<sensor_msgs::PointCloud2>("/m_detector/frame_out", 10000);
     pub_pcl_std = nh.advertise<sensor_msgs::PointCloud2>("/m_detector/std_points", 100000);
-    ros::Subscriber sub_pcl = nh.subscribe(points_topic, 200000, PointsCallback);
-    ros::Subscriber sub_odom = nh.subscribe(odom_topic, 200000, OdomCallback);
+    ros::Subscriber sub_pcl = nh.subscribe(points_topic, queue_limit, PointsCallback);
+    ros::Subscriber sub_odom = nh.subscribe(odom_topic, queue_limit, OdomCallback);
     ros::Timer timer = nh.createTimer(ros::Duration(0.01), TimerCallback);
 
     ros::spin();

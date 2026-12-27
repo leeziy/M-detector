@@ -64,7 +64,7 @@ class IncomingTracker {
   uint32_t next_id = 1;
   double previous = -1;
   std::string frame;
-  Point center;
+  Point ego_position, ego_velocity;
   double gate, timeout, coast, min_speed, horizon, radius, cluster_radius, alert_distance;
   int min_hits;
 
@@ -114,9 +114,10 @@ class IncomingTracker {
     for (const auto& c : observations) {
       const auto* prior = nearest(seeds, c.centroid);
       if (!prior) continue;
-      const double range = (c.centroid - center).norm();
-      const double closing = std::max(0., ((prior->centroid - center).norm() - range) /
-                                           (t - seed_time));
+      const Point offset = c.centroid - ego_position;
+      const Point relative = (c.centroid - prior->centroid) / (t - seed_time) - ego_velocity;
+      const double range = offset.norm();
+      const double closing = std::max(0., -offset.dot(relative) / std::max(1e-9, range));
       // Equal bounded contributions from return count, closing speed and proximity.
       const double score = c.count / (c.count + 1.) + closing / (closing + min_speed) +
                            alert_distance / (alert_distance + range);
@@ -151,16 +152,17 @@ class IncomingTracker {
   void describe(const Filter& f, Track& m) const {
     m.valid = true;
     m.id = f.id;
-    const Point p = f.state.head<3>(), v = f.state.tail<3>(), r = p - center;
+    const Point p = f.state.head<3>(), v = f.state.tail<3>(), r = p - ego_position;
+    const Point relative = v - ego_velocity;
     m.position.x = p.x();
     m.position.y = p.y();
     m.position.z = p.z();
     m.velocity.x = v.x();
     m.velocity.y = v.y();
     m.velocity.z = v.z();
-    m.closing_speed = -r.dot(v) / std::max(1e-9, r.norm());
-    m.time_to_closest = std::max(0., -r.dot(v) / std::max(1e-9, v.squaredNorm()));
-    m.miss_distance = (r + m.time_to_closest * v).norm();
+    m.closing_speed = -r.dot(relative) / std::max(1e-9, r.norm());
+    m.time_to_closest = std::max(0., -r.dot(relative) / std::max(1e-9, relative.squaredNorm()));
+    m.miss_distance = (r + m.time_to_closest * relative).norm();
     m.alert = r.norm() <= alert_distance && m.closing_speed >= min_speed &&
                  m.time_to_closest > 0 &&
                  m.time_to_closest <= horizon && m.miss_distance <= radius;
@@ -168,7 +170,6 @@ class IncomingTracker {
 
  public:
   explicit IncomingTracker(const ros::NodeHandle& nh) {
-    center << nh.param("center_x", 0.), nh.param("center_y", 0.), nh.param("center_z", 0.);
     gate = nh.param("gate", 0.65);
     timeout = nh.param("timeout", 0.45);
     coast = nh.param("coast", 0.15);
@@ -184,7 +185,10 @@ class IncomingTracker {
         horizon <= 0 || radius <= 0) throw std::invalid_argument("Invalid tracker parameters");
   }
 
-  Track update(const PointCloudXYZI& cloud, const std_msgs::Header& header) {
+  Track update(const PointCloudXYZI& cloud, const std_msgs::Header& header,
+               const Point& position, const Point& velocity) {
+    ego_position = position;
+    ego_velocity = velocity;
     const double t = header.stamp.toSec();
     if (t <= previous || frame != header.frame_id) {
       target.reset();

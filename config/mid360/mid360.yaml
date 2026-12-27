@@ -2,6 +2,9 @@ dyn_obj:
     points_topic: "/cloud_registered_body"
     odom_topic: "/Odometry"
     frame_id: "odom"
+    # Navigation output only (/m_detector/std_points).
+    laserCloudSteadObj_accu_limit: 1
+    voxel_filter_size: 0.5
 
     dataset: 4 #0 for kitti, 1 for nuscenes, 2 for waymo
     buffer_delay: 0.1
@@ -98,3 +101,16 @@ dyn_obj:
     
     ver_resolution_max: 0.04 
     hor_resolution_max: 0.025
+
+evasion:
+    enabled: true
+    # Raw static frames for evasion, no voxel filtering.
+    static_accu_frames: 5
+    angle_resolution: 5.0
+    evaluation_distance: 3.0
+    min_clearance: 1.5
+    corridor_half_width: 0.5
+    corridor_half_height: 0.4
+    weight_evade: 0.6
+    weight_free: 0.4
+    rearm_time: 0.5

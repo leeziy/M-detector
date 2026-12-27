@@ -65,7 +65,7 @@ def evaluate(source):
             t = cloud.header.stamp.to_sec()
             i = nearest(times, t)
             run = bisect_left(passes, times[i] + 1e-6)
-            r = dist(xyz(result.position), (0, 0, 2))
+            r = dist(xyz(result.position), xyz(poses[stamp].pose.pose.position))
             assert r <= alert_distance + 1e-6
             if abs(r - ranges[i]) <= .4:
                 errors.append(abs(hypot(*xyz(result.velocity)) - speeds[i]))

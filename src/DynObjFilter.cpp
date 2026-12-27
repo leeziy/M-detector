@@ -96,8 +96,8 @@ void  DynObjFilter::init(ros::NodeHandle& nh)
     nh.param<float>("dyn_obj/interp_thr3", interp_thr3, 0.15f);
     // nh.param<bool>("dyn_obj/dyn_filter_en", dyn_filter_en, true);
     nh.param<bool>("dyn_obj/debug_publish", debug_en, true);
-    nh.param<int>("dyn_obj/laserCloudSteadObj_accu_limit", laserCloudSteadObj_accu_limit, 5);
-    nh.param<float>("dyn_obj/voxel_filter_size", voxel_filter_size, 0.1f);
+    navigation_cloud.configure(nh.param("dyn_obj/laserCloudSteadObj_accu_limit", 5),
+                               nh.param("dyn_obj/voxel_filter_size", 0.1f));
 #if 0  // Legacy frame-level clustering
     nh.param<bool>("dyn_obj/cluster_coupled", cluster_coupled, false);
     nh.param<bool>("dyn_obj/cluster_future", cluster_future, false);
@@ -345,11 +345,6 @@ void  DynObjFilter::filter(PointCloudXYZI::Ptr feats_undistort, const M3D & rot_
                 break;  // Exclude invalid and self returns from the static map.
         }
     }
-    std_msgs::Header header_clus;
-    header_clus.stamp = ros::Time().fromSec(scan_end_time);
-    header_clus.frame_id = frame_id;
-    // Keep single-target tracking active even on empty scans.
-    if (on_dynamic_points) on_dynamic_points(*laserCloudDynObj_world, header_clus);
 #if 0  // Legacy frame-level clustering
     double clus_before = omp_get_wtime(); //rec computation time
     if (cluster_coupled || cluster_future)
@@ -1785,12 +1780,12 @@ bool  DynObjFilter::Case3DepthConsistencyCheck(const point_soph & p, const Depth
 
 void DynObjFilter::publish_dyn(const ros::Publisher& pub_point_out,
                                const ros::Publisher& pub_steady_points,
-                               const double& scan_end_time)
+                               const ros::Time& stamp)
 {
     const auto publish = [&](const ros::Publisher& publisher, const PointCloudXYZI& cloud) {
         sensor_msgs::PointCloud2 msg;
         pcl::toROSMsg(cloud, msg);
-        msg.header.stamp.fromSec(scan_end_time);
+        msg.header.stamp = stamp;
         msg.header.frame_id = frame_id;
         publisher.publish(msg);
     };
@@ -1801,26 +1796,17 @@ void DynObjFilter::publish_dyn(const ros::Publisher& pub_point_out,
         publish(pub_frame_out, *laserCloudDynObj_clus);
 
 #endif
-    // Keep the rolling window warm even when a subscriber joins mid-stream.
-    laserCloudSteadObj_accu.push_back(laserCloudSteadObj);
-    if (laserCloudSteadObj_accu.size() > static_cast<size_t>(std::max(1, laserCloudSteadObj_accu_limit)))
-        laserCloudSteadObj_accu.pop_front();
-    if (!pub_steady_points.getNumSubscribers()) return;
-
-    PointCloudXYZI::Ptr accumulated(new PointCloudXYZI);
-    for (const auto& cloud : laserCloudSteadObj_accu)
-        *accumulated += *cloud;
-    if (voxel_filter_size > 0)
+    const double navigation_start = omp_get_wtime();
+    navigation_cloud.push(laserCloudSteadObj, stamp);
+    if (pub_steady_points.getNumSubscribers())
     {
-        pcl::VoxelGrid<PointType> grid;
-        grid.setLeafSize(voxel_filter_size, voxel_filter_size, voxel_filter_size);
-        grid.setInputCloud(accumulated);
-        PointCloudXYZI downsampled;
-        grid.filter(downsampled);
-        publish(pub_steady_points, downsampled);
+        const auto cloud = navigation_cloud.build();
+        const double filtered = omp_get_wtime();
+        publish(pub_steady_points, *cloud);
+        ROS_DEBUG("scan=%.9f navigation_filter_ms=%.3f navigation_publish_ms=%.3f points=%zu",
+                  stamp.toSec(), 1000 * (filtered - navigation_start),
+                  1000 * (omp_get_wtime() - filtered), cloud->size());
     }
-    else
-        publish(pub_steady_points, *accumulated);
 }
 
 void DynObjFilter::set_path(string file_path, string file_path_origin)
