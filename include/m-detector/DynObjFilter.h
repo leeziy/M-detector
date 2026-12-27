@@ -8,7 +8,6 @@
 // #include <so3_math.h>
 #include <Eigen/Core>
 #include <types.h>
-#include <m-detector/StaticCloudWindow.h>
 #include <pcl/io/pcd_io.h>
 #include <pcl/io/ply_io.h>
 #include <nav_msgs/Path.h>
@@ -27,16 +26,12 @@
 #include <chrono>
 #include <execution>
 #include <mutex>
-#include <opencv2/opencv.hpp>
 #include <string>
-#include <opencv2/highgui.hpp>
-#include <opencv2/highgui/highgui.hpp>
 // #include <tinycolormap.hpp>
 
 
 using namespace std;
 using namespace Eigen;
-using namespace cv;
 
 /*** For dynamic object filtering ***/
 #define PI_MATH (3.141593f)
@@ -356,7 +351,6 @@ public:
     // PointCloudXYZI::Ptr laserCloudDynObj_clus;
     // PointCloudXYZI::Ptr laserCloudSteadObj_clus;
     
-    m_detector::StaticCloudWindow navigation_cloud;
 
     // DynObjCluster Cluster;
     // bool cluster_coupled = false, cluster_future = false;
@@ -437,7 +431,6 @@ public:
 
     void init(ros::NodeHandle& nh);
     void filter(PointCloudXYZI::Ptr feats_undistort, const M3D & rot_end, const V3D & pos_end, const double & scan_end_time);
-    void publish_dyn(const ros::Publisher & pub_point_out, const ros::Publisher & pub_steady_points, const ros::Time& stamp);
     void set_path(string file_path, string file_path_origin);
 
     void  Points2Buffer(vector<point_soph*> &points, std::vector<int> &index_vector);

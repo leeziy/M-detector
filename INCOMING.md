@@ -17,7 +17,7 @@ roslaunch m_detector detector_mid360.launch rviz:=false
 
 | 话题 | 消息类型 | 内容 |
 |---|---|---|
-| `/m_detector/point_out` | `sensor_msgs/PointCloud2` | 逐点检测得到的动态点，供跟踪器使用 |
+| `/m_detector/point_out` | `sensor_msgs/PointCloud2` | 逐点检测得到的动态点，供可视化使用。跟踪器直接读取进程内点云 |
 | `/m_detector/std_points` | `sensor_msgs/PointCloud2` | 导航静态点云，MID360 默认单帧、0.5 m 体素 |
 | `/m_detector/track` | `m_detector/Track` | 单目标跟踪状态和告警 |
 | `/m_detector/evade_direction` | `geometry_msgs/Vector3Stamped` | 闪避事件，方向为 odom ENU 水平单位向量 |
@@ -27,7 +27,7 @@ roslaunch m_detector detector_mid360.launch rviz:=false
 ## 单目标消息
 
 运行 `rostopic echo /m_detector/track` 查看 `m_detector/Track`。旧订阅方需改用单条消息，重新编译并重启。
-每个处理帧发布一次，直接读取消息字段。
+跟踪线程每消费一帧发布一次，直接读取消息字段。
 
 | 字段 | 含义 |
 |---|---|
@@ -60,11 +60,24 @@ roslaunch m_detector detector_mid360.launch rviz:=false
   `min_speed=0.5` m/s，最近点时间 t = -r·v/|v|² 在 (0, `horizon=3`] s 内，
   且 |r+vt| 不超过 `radius=0.5` m 时告警。最近点时间不等于进入保护球的时间。
 
-## 单线程执行顺序
+## 分支与任务释放
 
-每帧完成动静态分类后，先缓存本帧静态点云引用，再跟踪和决策。
-有新方向时先发布 `evade_direction`，随后依次发布 `track`、`point_out`、`std_points`。
-这指节点调用发布接口的顺序，不保证跨话题到达顺序。导航处理仍会占用下一帧之前的时间预算。
+切换分支后重新编译并按上面的命令启动。三个分支使用同一组输入和业务输出。
+
+- `leeziy` 使用原有 10 ms Timer 串行处理。
+- `leeziy_DedicatedThread` 在点云与里程计时间戳精确匹配后发布 filter 触发，分类结果就绪后发布 track 和 map 触发，跟踪结果就绪后发布 evade 触发。下游关闭时跳过相应触发。外部 scheduler 的 `~md_enabled` 必须保持关闭。
+- `leeziy_ManualTrigger` 仅缓存就绪数据。启动业务节点后运行 `rosrun scheduler scheduler.py _md_enabled:=true`。该命令也会触发工作区其他任务，回放时隔离控制器。四个任务默认均为 20 Hz、相位 0，下游可能在下一周期才消费结果。
+
+两个多线程分支使用 `md_ros` 主线程、共享默认队列的两个 `md_sub` 工作线程及以下四个独立队列。每个计算队列使用一个 AsyncSpinner 工作线程，订阅队列长度为 1 的 `std_msgs/Empty`。触发消息不带点云，计算线程通过只读指针共享同一帧。
+
+| 线程 | 触发话题 | 业务输出 | SYS_kill 开始 / 结束 |
+|---|---|---|---|
+| md_filter | /md_filter_trigger | point_out | 0x111111b0 / 0x111111b1 |
+| md_track | /md_track_trigger | track | 0x111111c0 / 0x111111c1 |
+| md_evade | /md_evade_trigger | evade_direction | 0x111111d0 / 0x111111d1 |
+| md_map | /md_map_trigger | std_points | 0x111111e0 / 0x111111e1 |
+
+输入端各保留最多 30 条未配对消息。每条计算依赖边只保留一个待消费结果，新帧可覆盖旧帧。空触发直接返回，不重用旧结果。跟踪结果携带对应帧的原始静态点云、位姿和速度，闪避线程按实际消费的帧更新历史。过载可能跳过短暂告警。分类线程先交接结果再按需发布动态点云。导航线程独立处理静态点云，不保证跨话题发布顺序。
 
 - 闪避缓存最近 5 帧静态点云的只读引用（`evasion/static_accu_frames=5`）。
   仅在有效告警且尚未发出方向时逐帧遍历原始静态点，不拼接、不做体素降采样。
@@ -74,8 +87,7 @@ roslaunch m_detector detector_mid360.launch rviz:=false
   FAST-LIO 的机体系点云输出。可用 `roslaunch ego_planner Lidar.launch cloud_topic:=/cloud_registered`
   切回原输入。静态点云会排除被判为动态的点，未触发闪避的运动目标也可能被排除。
 
-DEBUG 日志按扫描时间戳记录检测、跟踪、决策和导航耗时。仅当 `evade_sent=1` 时，
-`detect_to_evade_ms` 表示从检测开始到调用方向发布完成的耗时，不含输入排队及传输。
+DEBUG 日志用帧号和扫描时间戳关联 `filter_ms`、`track_ms`、`evade_ms`、`map_ms`。标记覆盖取到数据后的处理及发布，空触发不打标记。内部触发发布耗时另记为 `*_trigger_ms`，其中计算线程内的发布已计入该线程总耗时。每条边按消费端记录 consumed、empty_trigger_count 和 overwritten_frame_count，后者不含 ROS 层丢弃的消息。仅当 `evade_sent=1` 时，`detect_to_evade_ms` 表示从分类开始到调用方向发布完成的单调时钟耗时，包含级间等待，不含输入排队和方向消息传输。
 
 ## 水平闪避决策
 

@@ -96,8 +96,6 @@ void  DynObjFilter::init(ros::NodeHandle& nh)
     nh.param<float>("dyn_obj/interp_thr3", interp_thr3, 0.15f);
     // nh.param<bool>("dyn_obj/dyn_filter_en", dyn_filter_en, true);
     nh.param<bool>("dyn_obj/debug_publish", debug_en, true);
-    navigation_cloud.configure(nh.param("dyn_obj/laserCloudSteadObj_accu_limit", 5),
-                               nh.param("dyn_obj/voxel_filter_size", 0.1f));
 #if 0  // Legacy frame-level clustering
     nh.param<bool>("dyn_obj/cluster_coupled", cluster_coupled, false);
     nh.param<bool>("dyn_obj/cluster_future", cluster_future, false);
@@ -1775,37 +1773,6 @@ bool  DynObjFilter::Case3DepthConsistencyCheck(const point_soph & p, const Depth
     else
     {
         return false;
-    }
-}
-
-void DynObjFilter::publish_dyn(const ros::Publisher& pub_point_out,
-                               const ros::Publisher& pub_steady_points,
-                               const ros::Time& stamp)
-{
-    const auto publish = [&](const ros::Publisher& publisher, const PointCloudXYZI& cloud) {
-        sensor_msgs::PointCloud2 msg;
-        pcl::toROSMsg(cloud, msg);
-        msg.header.stamp = stamp;
-        msg.header.frame_id = frame_id;
-        publisher.publish(msg);
-    };
-    if (pub_point_out.getNumSubscribers())
-        publish(pub_point_out, *laserCloudDynObj_world);
-#if 0  // Legacy frame-level clustering
-    if ((cluster_coupled || cluster_future) && pub_frame_out.getNumSubscribers())
-        publish(pub_frame_out, *laserCloudDynObj_clus);
-
-#endif
-    const double navigation_start = omp_get_wtime();
-    navigation_cloud.push(laserCloudSteadObj, stamp);
-    if (pub_steady_points.getNumSubscribers())
-    {
-        const auto cloud = navigation_cloud.build();
-        const double filtered = omp_get_wtime();
-        publish(pub_steady_points, *cloud);
-        ROS_DEBUG("scan=%.9f navigation_filter_ms=%.3f navigation_publish_ms=%.3f points=%zu",
-                  stamp.toSec(), 1000 * (filtered - navigation_start),
-                  1000 * (omp_get_wtime() - filtered), cloud->size());
     }
 }
 
