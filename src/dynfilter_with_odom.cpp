@@ -104,8 +104,6 @@ std::unique_ptr<m_detector::EvasionPlanner> planner;
 m_detector::StaticCloudWindow navigation_cloud;
 std::string out_folder, out_folder_origin;
 ros::Publisher pub_dyn, pub_std, pub_track, pub_evade;
-ros::Publisher trigger_filter, trigger_track, trigger_evade, trigger_map;
-const Trigger::ConstPtr trigger_msg(new Trigger);
 
 struct Trace {
     const int marker;
@@ -155,9 +153,6 @@ void enqueue(std::deque<Msg>& queue, const Msg& msg)
         if (queue.size() > queue_limit) queue.pop_front();
         if (!TrySync()) return;
     }
-    const auto start = Clock::now();
-    trigger_filter.publish(trigger_msg);
-    ROS_DEBUG("filter_trigger_ms=%.3f", elapsedMs(start));
 }
 
 void OdomCallback(const Odom::ConstPtr& msg) { enqueue(poses, msg); }
@@ -223,10 +218,6 @@ void FilterCallback(const Trigger::ConstPtr&)
         detector->laserCloudDynObj_world, detector->laserCloudSteadObj});
     if (tracker) track_input.put(frame);
     map_input.put(frame);
-    const auto start = Clock::now();
-    if (tracker) trigger_track.publish(trigger_msg);
-    trigger_map.publish(trigger_msg);
-    ROS_DEBUG("track_map_trigger_ms=%.3f", elapsedMs(start));
     publishDynamic(*frame);
 }
 
@@ -240,9 +231,6 @@ void TrackCallback(const Trigger::ConstPtr&)
                                        frame->position, frame->velocity);
     if (planner) {
         evade_input.put(std::make_shared<TrackFrame>(TrackFrame{track, frame}));
-        const auto start = Clock::now();
-        trigger_evade.publish(trigger_msg);
-        ROS_DEBUG("evade_trigger_ms=%.3f", elapsedMs(start));
     }
     pub_track.publish(track);
 }
@@ -316,10 +304,6 @@ int main(int argc, char** argv)
 
     Worker filter("md_filter", FilterCallback), track("md_track", TrackCallback);
     Worker evade("md_evade", EvadeCallback), map("md_map", MapCallback);
-    trigger_filter = nh.advertise<Trigger>("/md_filter_trigger", 1);
-    trigger_track = nh.advertise<Trigger>("/md_track_trigger", 1);
-    trigger_evade = nh.advertise<Trigger>("/md_evade_trigger", 1);
-    trigger_map = nh.advertise<Trigger>("/md_map_trigger", 1);
 
     auto sub_pcl = nh.subscribe(points_topic, queue_limit, PointsCallback);
     auto sub_odom = nh.subscribe(odom_topic, queue_limit, OdomCallback, ros::TransportHints().tcpNoDelay());
