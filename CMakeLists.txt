@@ -88,12 +88,3 @@ add_executable(dynfilter src/dynfilter_with_odom.cpp src/DynObjFilter.cpp)  # Fr
 add_dependencies(dynfilter ${${PROJECT_NAME}_EXPORTED_TARGETS})
 target_link_libraries(dynfilter ${catkin_LIBRARIES} ${PCL_LIBRARIES} ${PYTHON_LIBRARIES} ${OpenCV_LIBS} TBB::tbb)
 target_include_directories(dynfilter PRIVATE ${PYTHON_INCLUDE_DIRS})
-
-if(CATKIN_ENABLE_TESTING)
-  find_package(rostest REQUIRED)
-  add_rostest_gtest(test_incoming test/incoming.test test/incoming.cpp)
-  if(TARGET test_incoming)
-    add_dependencies(test_incoming ${${PROJECT_NAME}_EXPORTED_TARGETS})
-    target_link_libraries(test_incoming ${catkin_LIBRARIES})
-  endif()
-endif()

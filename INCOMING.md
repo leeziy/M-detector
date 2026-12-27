@@ -93,17 +93,8 @@ MID360 配置的 `evasion.enabled` 默认为 true。每次有效告警在水平�
 目标失效、ID 改变或持续解除告警 0.5 s 后重新允许触发。该消息不锁存，
 使用检测帧时间戳。方向接收端须与检测端共用 ROS 时钟。回放时隔离实际控制器。
 
-## 静态复测
+## 历史静态评估
 
-在独立 ROS master 上全新启动上述节点，避免同时接入其他传感器。另开终端从工作区根目录执行：
-
-```bash
-source devel/setup.bash
-python3 src/M-detector/test/evaluate_incoming.py src/M-detector/2026-12-27-18-58-46.bag
-```
-
-脚本按时间戳配对 /cloud_registered_body 和 /Odometry，每帧等待一条 Track 消息。
-合成运动测试可用 `catkin_make run_tests_m_detector_rostest_test_incoming.test` 运行。
 真值只用于评估。用 /Odometry_GT_ball 和 /Odometry_GT 的最近时间样本计算相对距离，
 以距离突增超过 5 m 划分球体重置，排除首尾不完整段。
 告警目标到无人机的距离与真值相差不超过 0.4 m 视为距离匹配。

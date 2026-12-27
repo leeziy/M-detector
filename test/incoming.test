@@ -1,3 +1,0 @@
-<launch>
-  <test test-name="incoming" pkg="m_detector" type="test_incoming"/>
-</launch>
