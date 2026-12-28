@@ -65,8 +65,8 @@ roslaunch m_detector detector_mid360.launch rviz:=false
 切换分支后重新编译并按上面的命令启动。三个分支使用同一组输入和业务输出。
 
 - `leeziy` 使用原有 10 ms Timer 串行处理。
-- `leeziy_DedicatedThread` 在点云与里程计时间戳精确匹配后发布 filter 触发，分类结果就绪后发布 track 和 map 触发，跟踪结果就绪后发布 evade 触发。下游关闭时跳过相应触发。外部 scheduler 的 `~md_enabled` 必须保持关闭。
-- `leeziy_ManualTrigger` 仅缓存就绪数据。启动业务节点后运行 `rosrun scheduler scheduler.py _md_enabled:=true`。该命令也会触发工作区其他任务，回放时隔离控制器。四个任务默认均为 20 Hz、相位 0，下游可能在下一周期才消费结果。
+- `leeziy_DedicatedThread` 在点云与里程计时间戳精确匹配后发布 filter 触发，分类结果就绪后发布 track 和 map 触发，跟踪结果就绪后发布 evade 触发。下游关闭时跳过相应触发。该分支自行触发计算，请勿同时运行外部 scheduler。
+- `leeziy_ManualTrigger` 仅缓存就绪数据。启动业务节点后运行 `rosrun scheduler scheduler.py`。该命令也会触发工作区其他任务，回放时隔离控制器。四个任务默认均为 20 Hz、相位 0，下游可能在下一周期才消费结果。
 
 两个多线程分支使用 `md_ros` 主线程、共享默认队列的两个 `md_sub` 工作线程及以下四个独立队列。每个计算队列使用一个 AsyncSpinner 工作线程，订阅队列长度为 1 的 `std_msgs/Empty`。触发消息不带点云，计算线程通过只读指针共享同一帧。
 
