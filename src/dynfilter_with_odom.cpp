@@ -314,6 +314,7 @@ int main(int argc, char** argv)
     pub_dyn = nh.advertise<CloudMsg>("/m_detector/point_out", 100000);
     pub_std = nh.advertise<CloudMsg>("/m_detector/std_points", 100000);
 
+    md_parallel::warmup();
     Worker filter("md_filter", FilterCallback), track("md_track", TrackCallback);
     Worker evade("md_evade", EvadeCallback), map("md_map", MapCallback);
     trigger_filter = nh.advertise<Trigger>("/md_filter_trigger", 1);
