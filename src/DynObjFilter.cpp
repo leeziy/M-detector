@@ -261,8 +261,7 @@ void  DynObjFilter::filter(PointCloudXYZI::Ptr feats_undistort, const M3D & rot_
     points.resize(size);
     point_soph* p = point_soph_pointers[cur_point_soph_pointers];
     if(time_file != "") time_out << size << " "; //rec computation time
-    std::for_each(std::execution::par, index.begin(), index.end(), [&](const int &i)
-    // std::for_each(std::execution::seq, index.begin(), index.end(), [&](const int &i)
+    md_parallel::each(0x111111f0, index, [&](const int &i)
     {   
         p[i].reset();     
         V3D p_body(feats_undistort->points[i].x, feats_undistort->points[i].y, feats_undistort->points[i].z);
@@ -511,7 +510,7 @@ void  DynObjFilter::Points2Buffer(vector<point_soph*> &points, std::vector<int> 
 {
     int cur_tail = buffer.tail;
     buffer.push_parallel_prepare(points.size());
-    std::for_each(std::execution::par, index_vector.begin(), index_vector.end(), [&](const int &i)
+    md_parallel::each(0x111111f2, index_vector, [&](const int &i)
     {   
         buffer.push_parallel(points[i], cur_tail+i);
     });

@@ -24,7 +24,7 @@
 #include <parallel_q.h>
 #include <algorithm>
 #include <chrono>
-#include <execution>
+#include <m-detector/FilterParallel.h>
 #include <mutex>
 #include <string>
 // #include <tinycolormap.hpp>
@@ -318,7 +318,7 @@ public:
         project_T = transl;
         map_index = frame;
         double t = omp_get_wtime();
-        std::for_each(std::execution::par, index_vector.begin(), index_vector.end(), [&](const int &i)
+        md_parallel::each(0x111111f4, index_vector, [&](const int &i)
         {
             depth_map[i].clear();
         });
